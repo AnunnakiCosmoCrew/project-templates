@@ -14,12 +14,14 @@
 #   - anything else (reopened after a merge, never dispatched): new work on a fresh branch
 #     `<branch_prefix><issue>-go-<time>`, refused while an open native blocker holds it back;
 #     the issue is assigned to the agent login once the agent runs.
-# A continue run goes to the routine the run started on: the newest `emirers-go-run` marker on the
-# issue (written by github-actions[bot] only, so no comment of a person can steer it) names the
-# routine it fired as `routine=<id>`; the Opus routine's id fires with the Opus token, anything else
-# (Sonnet, an older marker without the field, no marker, no Opus routine configured) fires Sonnet.
-# New work always starts on Sonnet: the board's Model & Effort is not readable here (`emirer` is the
-# path that honours it).
+# A continue run goes to the routine the run started on, named `routine=<id>` by the newest of two
+# markers on the issue: `emirers-go-run`, which this workflow writes after a /go (trusted from
+# github-actions[bot] only), and `emirers-run`, which `emirer dispatch` writes when it starts a run
+# (trusted from the founder's login only: emirer posts it with the founder's own `gh`, and no agent
+# can post as the founder; emirers#237). The Opus or Fable routine's id fires that routine with its
+# own token; anything else (Sonnet, an older marker without the field, no marker, no such routine
+# configured) fires Sonnet. New work always starts on Sonnet: the board's Model & Effort is not
+# readable here (`emirer` is the path that honours it).
 # 🚀 fired (plus one comment with the session link and a marker `emirer watch` adopts the run
 # by), 😕 refused or failed (an open native blocker, the secret, the API; see the run), 👀 a /go
 # that fired in the last 45 minutes may still be running. A /go on a closed issue or a PR gets 😕
@@ -44,6 +46,11 @@ on:
         required: false
         type: string
         default: ''
+      routine_fable_id:
+        description: The repo's Fable routine (trig_…); a continue run whose last marker names it fires it. Leave out where there is none
+        required: false
+        type: string
+        default: ''
       founder:
         description: The GitHub login whose /go comments count
         required: false
@@ -60,6 +67,9 @@ on:
         required: true
       fire_token_opus:
         description: The Opus routine's fire token (repo secret EMIRERS_FIRE_TOKEN_OPUS in the caller); needed only with routine_opus_id
+        required: false
+      fire_token_fable:
+        description: The Fable routine's fire token (repo secret EMIRERS_FIRE_TOKEN_FABLE in the caller); needed only with routine_fable_id
         required: false
 
 # The caller's job grants these; a called workflow can keep or reduce them, never raise them.
@@ -91,6 +101,8 @@ jobs:
           ROUTINE: ${{ inputs.routine_id }}
           ROUTINE_OPUS: ${{ inputs.routine_opus_id }}
           FIRE_TOKEN_OPUS: ${{ inputs.routine_opus_id != '' && secrets.fire_token_opus || '' }}
+          ROUTINE_FABLE: ${{ inputs.routine_fable_id }}
+          FIRE_TOKEN_FABLE: ${{ inputs.routine_fable_id != '' && secrets.fire_token_fable || '' }}
           BRANCH_PREFIX: ${{ inputs.branch_prefix }}
           FOUNDER: ${{ inputs.founder }}
           AGENT: ${{ inputs.agent }}
@@ -190,32 +202,39 @@ jobs:
             fi
           fi
 
-          # A continue run goes to the routine the run started on, read from the newest marker this workflow
-          # wrote (github-actions[bot] only; the charset is limited and the value is only ever compared).
-          # Fails closed: unreadable comments fire nothing, and so does an Opus run without its token,
-          # since a silent Sonnet fallback would continue the work on the wrong model.
+          # A continue run goes to the routine the run started on, read from the newest marker: this
+          # workflow's own (github-actions[bot] only) or emirer dispatch's (the founder's login only).
+          # The charset is limited and the value is only ever compared with a configured id. Fails
+          # closed: unreadable comments fire nothing, and neither does an Opus or Fable run without its
+          # token, since a silent Sonnet fallback would continue the work on the wrong model.
           fire_routine=$ROUTINE; fire_token=$FIRE_TOKEN
-          if [ "$mode" = "continue" ] && [ -n "$ROUTINE_OPUS" ]; then
+          if [ "$mode" = "continue" ] && [ -n "$ROUTINE_OPUS$ROUTINE_FABLE" ]; then
             if ! marked=$(gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" \
-                   | jq -rs '[add // [] | .[]
-                              | select(.user.login == "github-actions[bot]")
-                              | .body | split("\n")[0]
-                              | select(test("^<!-- emirers-go-run "))
-                              | (capture("routine=(?<r>[A-Za-z0-9_-]+)") // {r: ""}).r] | last // ""'); then
+                   | jq -rs --arg founder "$FOUNDER" '[add // [] | .[]
+                              | (.body | split("\n")[0]) as $first
+                              | select((.user.login == "github-actions[bot]" and ($first | test("^<!-- emirers-go-run ")))
+                                    or (.user.login == $founder and ($first | test("^<!-- emirers-run "))))
+                              | ($first | capture("routine=(?<r>[A-Za-z0-9_-]+)") // {r: ""}).r] | last // ""'); then
               echo "::error::could not read #$ISSUE's comments"
               react confused
               say "😕 \`/go\` did not start an agent: GitHub did not answer which routine this run started on. Try \`/go\` again in a minute."
               exit 1
             fi
-            if [ "$marked" = "$ROUTINE_OPUS" ]; then
-              if [ -z "$FIRE_TOKEN_OPUS" ]; then
-                echo "::error::the Opus fire token secret is missing (emirers scripts/go-workflow.py secret <repo>)"
+            model=""
+            if [ -n "$ROUTINE_OPUS" ] && [ "$marked" = "$ROUTINE_OPUS" ]; then
+              model=Opus; want_token=$FIRE_TOKEN_OPUS; secret=EMIRERS_FIRE_TOKEN_OPUS
+            elif [ -n "$ROUTINE_FABLE" ] && [ "$marked" = "$ROUTINE_FABLE" ]; then
+              model=Fable; want_token=$FIRE_TOKEN_FABLE; secret=EMIRERS_FIRE_TOKEN_FABLE
+            fi
+            if [ -n "$model" ]; then
+              if [ -z "$want_token" ]; then
+                echo "::error::the $model fire token secret is missing (emirers scripts/go-workflow.py secret <repo>)"
                 react confused
-                say "😕 \`/go\` cannot continue this run: it started on the Opus routine and the repo secret \`EMIRERS_FIRE_TOKEN_OPUS\` is missing."
+                say "😕 \`/go\` cannot continue this run: it started on the $model routine and the repo secret \`$secret\` is missing."
                 exit 1
               fi
-              fire_routine=$ROUTINE_OPUS; fire_token=$FIRE_TOKEN_OPUS
-              what="$what, on the Opus routine"
+              fire_routine=$marked; fire_token=$want_token
+              what="$what, on the $model routine"
             fi
           fi
 
