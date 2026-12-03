@@ -28,6 +28,16 @@
 # and one line saying why. The stub's own `if` skips any other comment before this file is even
 # fetched: no runner minutes. The comment text never reaches a shell command or the routine
 # payload: the agent reads the thread itself.
+#
+# The dispatcher's start (project-templates#79): the stub's `workflow_dispatch` passes an issue,
+# a mode (new or continue), a branch and a model, and the `dispatch` job fires the routine with the
+# repo's own token, so no fire token is ever copied to the dispatcher. Accepted only when the run's
+# actor and its triggering actor (a re-run) are both the dispatcher App's login or the founder;
+# every input is checked against a fixed pattern before use. Same rules as a /go: an open issue,
+# the 45-minute gap (any run marker in the last 45 minutes), the blocker check for new work, the
+# newest marker choosing the routine for a continue run, the agent assigned only after the routine
+# accepted. It writes the same `emirers-go-run` marker, which `emirer watch` adopts. No comment is
+# reacted to: the outcome is the marker and the job summary.
 name: EmirErs go
 
 on:
@@ -61,6 +71,31 @@ on:
         required: false
         type: string
         default: luvita-agents
+      dispatcher_login:
+        description: The dispatcher App's login (its-slug[bot]) that may start a run through dispatch_*; empty means the founder only
+        required: false
+        type: string
+        default: ''
+      dispatch_issue:
+        description: A dispatcher start (workflow_dispatch only) - the issue number
+        required: false
+        type: string
+        default: ''
+      dispatch_mode:
+        description: A dispatcher start - new or continue
+        required: false
+        type: string
+        default: ''
+      dispatch_branch:
+        description: A dispatcher start - the agent branch, <branch_prefix><issue>-<slug>
+        required: false
+        type: string
+        default: ''
+      dispatch_model:
+        description: A dispatcher start - sonnet, opus or fable; a continue run with a marker goes to the marker's routine
+        required: false
+        type: string
+        default: ''
     secrets:
       fire_token:
         description: The routine's fire token (repo secret EMIRERS_FIRE_TOKEN in the caller)
@@ -306,3 +341,139 @@ jobs:
           fi
           gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=confused >/dev/null || true
           gh api "repos/$REPO/issues/$ISSUE/comments" -f body="😕 $why" >/dev/null
+
+  dispatch:
+    # The dispatcher's start (see the header). A /go comment never runs this job, and this job never
+    # runs for a comment.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    # The /go job's group for the same issue: a dispatcher start and a /go on one issue never overlap.
+    concurrency:
+      group: emirers-go-fire-${{ github.repository }}-${{ inputs.dispatch_issue }}
+      cancel-in-progress: false
+    steps:
+      - name: Fire the routine for the dispatcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRE_TOKEN: ${{ secrets.fire_token }}
+          ROUTINE: ${{ inputs.routine_id }}
+          ROUTINE_OPUS: ${{ inputs.routine_opus_id }}
+          FIRE_TOKEN_OPUS: ${{ inputs.routine_opus_id != '' && secrets.fire_token_opus || '' }}
+          ROUTINE_FABLE: ${{ inputs.routine_fable_id }}
+          FIRE_TOKEN_FABLE: ${{ inputs.routine_fable_id != '' && secrets.fire_token_fable || '' }}
+          BRANCH_PREFIX: ${{ inputs.branch_prefix }}
+          FOUNDER: ${{ inputs.founder }}
+          AGENT: ${{ inputs.agent }}
+          DISPATCHER: ${{ inputs.dispatcher_login }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING: ${{ github.triggering_actor }}
+          REPO: ${{ github.repository }}
+          IN_ISSUE: ${{ inputs.dispatch_issue }}
+          IN_MODE: ${{ inputs.dispatch_mode }}
+          IN_BRANCH: ${{ inputs.dispatch_branch }}
+          IN_MODEL: ${{ inputs.dispatch_model }}
+        run: |
+          set -Eeuo pipefail
+          # Refusals name the field, never echo its value: an input is untrusted until it has passed.
+          refuse() { echo "::error::$1"; echo "Refused: $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          trap 'echo "Refused: an unexpected error before the fire; see the log" >> "$GITHUB_STEP_SUMMARY"' ERR
+
+          # Who: the actor and the triggering actor must both be accepted, so re-running the
+          # dispatcher's run is a start by whoever re-runs it.
+          ok_who() { [ -n "$1" ] && { [ "$1" = "$FOUNDER" ] || [ "$1" = "$DISPATCHER" ]; }; }
+          if ! ok_who "$ACTOR" || ! ok_who "$TRIGGERING"; then
+            refuse "only the dispatcher or the founder may start an agent this way"
+          fi
+
+          # What: each input against a fixed pattern, before any use.
+          [[ "$IN_ISSUE" =~ ^[1-9][0-9]{0,6}$ ]] || refuse "dispatch_issue is not an issue number"
+          ISSUE=$IN_ISSUE
+          case "$IN_MODE" in
+            new) mode="task" ;;
+            continue) mode="continue" ;;
+            *) refuse "dispatch_mode is not new or continue" ;;
+          esac
+          [[ "$BRANCH_PREFIX" =~ ^[a-z0-9][a-z0-9._/-]*$ ]] || refuse "the stub's branch_prefix is not a branch prefix"
+          head="$BRANCH_PREFIX$ISSUE-"
+          if [ "${#IN_BRANCH}" -gt 120 ] || [[ "$IN_BRANCH" != "$head"* ]] || ! [[ "${IN_BRANCH#"$head"}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            refuse "dispatch_branch is not the branch prefix, the issue number and a slug"
+          fi
+          branch=$IN_BRANCH
+          case "$IN_MODEL" in
+            sonnet) fire_routine=$ROUTINE; fire_token=$FIRE_TOKEN; secret=EMIRERS_FIRE_TOKEN ;;
+            opus) fire_routine=$ROUTINE_OPUS; fire_token=$FIRE_TOKEN_OPUS; secret=EMIRERS_FIRE_TOKEN_OPUS ;;
+            fable) fire_routine=$ROUTINE_FABLE; fire_token=$FIRE_TOKEN_FABLE; secret=EMIRERS_FIRE_TOKEN_FABLE ;;
+            *) refuse "dispatch_model is not sonnet, opus or fable" ;;
+          esac
+          [ -n "$fire_routine" ] || refuse "this repo has no $IN_MODEL routine"
+
+          # An open issue, not a PR. Fails closed, like every read below.
+          state=$(gh api "repos/$REPO/issues/$ISSUE" | jq -r 'if .pull_request then "a PR" else .state end') \
+            || refuse "GitHub did not answer for #$ISSUE"
+          [ "$state" = "open" ] || refuse "#$ISSUE is not an open issue ($state)"
+
+          # The 45-minute gap: any run marker (a /go's, a dispatcher start's, emirer dispatch's) that
+          # recent means an agent may still be running.
+          since=$(date -u -d '45 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          # shellcheck disable=SC2016 # a jq filter: its $first and $founder are jq's, not the shell's
+          markers='(.body | split("\n")[0]) as $first
+                   | select((.user.login == "github-actions[bot]" and ($first | test("^<!-- emirers-go-run ")))
+                         or (.user.login == $founder and ($first | test("^<!-- emirers-run "))))'
+          comments=$(gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" | jq -s 'add // []') \
+            || refuse "GitHub did not answer with #$ISSUE's comments"
+          recent=$(jq -r --arg since "$since" --arg founder "$FOUNDER" \
+            "[.[] | select(.created_at >= \$since) | $markers | .id] | first // empty" <<<"$comments")
+          if [ -n "$recent" ]; then
+            echo "Not fired: an agent started on #$ISSUE less than 45 minutes ago (comment $recent)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # New work never starts while an open native blocker holds it back.
+          if [ "$mode" = "task" ]; then
+            blockers=$(gh api "repos/$REPO/issues/$ISSUE/dependencies/blocked_by" \
+                       | jq -r '[.[] | select(.state == "open") | "#\(.number)"] | join(" ")') \
+              || refuse "GitHub did not answer which issues block #$ISSUE"
+            [ -z "$blockers" ] || refuse "#$ISSUE is blocked by $blockers"
+          fi
+
+          # A continue run goes to the routine its newest marker names, as a /go does (an unknown id:
+          # Sonnet); with no marker at all, to the model asked for.
+          if [ "$mode" = "continue" ]; then
+            marked=$(jq -r --arg founder "$FOUNDER" \
+              "[.[] | $markers | (\$first | capture(\"routine=(?<r>[A-Za-z0-9_-]+)\") // {r: \"\"}).r] | last // \"\"" <<<"$comments")
+            if [ -n "$marked" ]; then
+              fire_routine=$ROUTINE; fire_token=$FIRE_TOKEN; secret=EMIRERS_FIRE_TOKEN
+              if [ -n "$ROUTINE_OPUS" ] && [ "$marked" = "$ROUTINE_OPUS" ]; then
+                fire_routine=$ROUTINE_OPUS; fire_token=$FIRE_TOKEN_OPUS; secret=EMIRERS_FIRE_TOKEN_OPUS
+              elif [ -n "$ROUTINE_FABLE" ] && [ "$marked" = "$ROUTINE_FABLE" ]; then
+                fire_routine=$ROUTINE_FABLE; fire_token=$FIRE_TOKEN_FABLE; secret=EMIRERS_FIRE_TOKEN_FABLE
+              fi
+            fi
+          fi
+          [ -n "$fire_token" ] || refuse "the repo secret $secret is missing"
+
+          if [ "$mode" = "continue" ]; then
+            text=$(printf 'issue: %s\nbranch: %s\nmode: continue' "$ISSUE" "$branch")
+          else
+            text=$(printf 'issue: %s\nbranch: %s' "$ISSUE" "$branch")
+          fi
+          code=$(curl -sS -o resp.json -w '%{http_code}' --max-time 30 -X POST \
+            "https://api.anthropic.com/v1/claude_code/routines/$fire_routine/fire" \
+            -H "Authorization: Bearer $fire_token" \
+            -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -n --arg t "$text" '{text: $t}')") || code=000
+          case "$code" in
+            2??) ;;
+            *) refuse "the routine answered HTTP $code" ;;
+          esac
+          # The agent is running: nothing below may fail the step, and the marker must be written.
+          trap - ERR
+          gh api "repos/$REPO/issues/$ISSUE/assignees" -f "assignees[]=$AGENT" >/dev/null 2>&1 || true
+          session=$(jq -r '.claude_code_session_id // empty' resp.json 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)
+          url=$(jq -r '.claude_code_session_url // empty' resp.json 2>/dev/null || true)
+          echo "Fired routine for #$ISSUE ($mode) on $branch: ${url:-no session url}" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          gh api "repos/$REPO/issues/$ISSUE/comments" -f body="<!-- emirers-go-run branch=$branch mode=$mode session=$session routine=$fire_routine -->
+          🚀 A dispatcher start by \`$ACTOR\`: $IN_MODE work on \`$branch\`: ${url:-session link unavailable}" >/dev/null || true

@@ -10,9 +10,13 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATE = (ROOT / ".github" / "workflows" / "emirers-go.yml").read_text(encoding="utf-8")
-FIRE = TEMPLATE.split("  explain:", 1)[0]
-EXPLAIN = "  explain:" + TEMPLATE.split("  explain:", 1)[1]
-RUNS = [part.split("\n\n  explain:")[0] for part in TEMPLATE.split("run: |")[1:]]
+# The /go jobs (fire, explain) and the dispatcher's job (project-templates#79) are read apart, so each
+# job's guarantees are checked on that job alone.
+GO, DISPATCH = TEMPLATE.split("\n  dispatch:\n", 1)
+DISPATCH = "  dispatch:\n" + DISPATCH
+FIRE = GO.split("  explain:", 1)[0]
+EXPLAIN = "  explain:" + GO.split("  explain:", 1)[1]
+RUNS = [part.split("\n\n  explain:")[0] for part in GO.split("run: |")[1:]]
 
 
 def condition(job):
@@ -126,7 +130,8 @@ class ReusableWorkflow(unittest.TestCase):
 
     def test_least_privilege(self):
         self.assertIn("permissions:\n  contents: read\n  issues: write\n  pull-requests: read\n", TEMPLATE)
-        self.assertEqual(TEMPLATE.count("secrets."), 3)
+        self.assertEqual(GO.count("secrets."), 3)
+        self.assertEqual(DISPATCH.count("secrets."), 3)
 
 
 JQ = re.search(r"jq -rs --arg founder \"\$FOUNDER\" '(\[add // \[\] \| \.\[\]\n.*?last // \"\")'", FIRE, re.S).group(1)
