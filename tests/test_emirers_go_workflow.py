@@ -11,8 +11,10 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATE = (ROOT / ".github" / "workflows" / "emirers-go.yml").read_text(encoding="utf-8")
 FIRE = TEMPLATE.split("  explain:", 1)[0]
-EXPLAIN = "  explain:" + TEMPLATE.split("  explain:", 1)[1]
-RUNS = [part.split("\n\n  explain:")[0] for part in TEMPLATE.split("run: |")[1:]]
+EXPLAIN = "  explain:" + TEMPLATE.split("  explain:", 1)[1].split("\n\n  dispatch:", 1)[0]
+DISPATCH = "  dispatch:" + TEMPLATE.split("\n\n  dispatch:", 1)[1]
+# Each job's run block, cut where the next job starts.
+RUNS = [re.split(r"\n\n  [a-z]+:\n", part)[0] for part in TEMPLATE.split("run: |")[1:]]
 
 
 def condition(job):
@@ -91,9 +93,10 @@ class ReusableWorkflow(unittest.TestCase):
 
     def test_comment_text_never_reaches_a_command(self):
         """Untrusted text goes through env only; `${{ … }}` inside `run:` would be script injection."""
-        self.assertEqual(len(RUNS), 2)
+        self.assertEqual(len(RUNS), 3)
         for run in RUNS:
             self.assertNotIn("${{", run)
+        for run in RUNS[:2]:  # the two /go jobs; the dispatch job has no comment text at all
             self.assertNotIn("$BODY", run.split("first=", 1)[1].split("\n", 1)[1])
         self.assertEqual(TEMPLATE.count("BODY: ${{ github.event.comment.body }}"), 2)
 
@@ -126,7 +129,10 @@ class ReusableWorkflow(unittest.TestCase):
 
     def test_least_privilege(self):
         self.assertIn("permissions:\n  contents: read\n  issues: write\n  pull-requests: read\n", TEMPLATE)
-        self.assertEqual(TEMPLATE.count("secrets."), 3)
+        # The three fire tokens, read by the /go fire job and by the dispatch job, nowhere else.
+        self.assertEqual(TEMPLATE.count("secrets."), 6)
+        self.assertEqual(FIRE.count("secrets."), 3)
+        self.assertEqual(DISPATCH.count("secrets."), 3)
 
 
 JQ = re.search(r"jq -rs --arg founder \"\$FOUNDER\" '(\[add // \[\] \| \.\[\]\n.*?last // \"\")'", FIRE, re.S).group(1)
