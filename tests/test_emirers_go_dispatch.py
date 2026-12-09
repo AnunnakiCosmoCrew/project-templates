@@ -18,7 +18,7 @@ SCRIPT = textwrap.dedent(DISPATCH.split("run: |\n", 1)[1])
 
 # What `emirer watch` adopts a run by (emirers scripts/followup.py GO_RUN_RE).
 GO_RUN_RE = re.compile(r"<!-- emirers-go-run branch=([a-z0-9][a-z0-9._/-]*) mode=(task|continue) "
-                       r"session=([A-Za-z0-9_-]+)(?: routine=(trig_[A-Za-z0-9]+))? -->")
+                       r"session=([A-Za-z0-9_-]+)(?: routine=(trig_[A-Za-z0-9]+))?(?: request=([A-Za-z0-9_-]+))? -->")
 NOW, SINCE = "2026-12-03T12:00:00Z", "2026-12-03T11:15:00Z"
 RECENT, OLD = "2026-12-03T11:50:00Z", "2026-12-03T10:00:00Z"
 BOT, FOUNDER, APP = "github-actions[bot]", "mertyertugrul", "dispatcher-app[bot]"
@@ -85,6 +85,7 @@ class DispatcherStart(unittest.TestCase):
             "BRANCH_PREFIX": "feature/pel-", "FOUNDER": FOUNDER, "AGENT": "luvita-agents",
             "DISPATCHER": APP, "ACTOR": APP, "TRIGGERING": APP, "REPO": "o/r",
             "IN_ISSUE": "7", "IN_MODE": "new", "IN_BRANCH": "feature/pel-7-fix-it", "IN_MODEL": "sonnet",
+            "IN_REQUEST": "", "IN_FOCUS": "",
         }
 
     def tearDown(self):
@@ -127,7 +128,7 @@ class DispatcherStart(unittest.TestCase):
         first = note[1][0].removeprefix("body=").split("\n")[0]
         m = GO_RUN_RE.fullmatch(first)
         self.assertIsNotNone(m, first)
-        self.assertEqual(m.groups(), ("feature/pel-7-fix-it", "task", "cse_9", "trig_sonnet"))
+        self.assertEqual(m.groups(), ("feature/pel-7-fix-it", "task", "cse_9", "trig_sonnet", None))
         self.assertIn("Fired routine for #7 (task)", summary)
         # Assigned only after the routine accepted.
         kinds = [(e[0], e[1]) for e in log]
@@ -259,6 +260,48 @@ class DispatcherStart(unittest.TestCase):
         self.assertEqual(self.posts(log), [])
         self.assertIn("HTTP 500", summary)
 
+    # --- the dispatcher's request id and focus (emirers EM-266) ------------------------------------
+
+    def marker_of(self, log):
+        note = self.posts(log)[-1]
+        return GO_RUN_RE.fullmatch(note[1][0].removeprefix("body=").split("\n")[0])
+
+    def test_the_request_id_comes_back_in_the_marker(self):
+        proc, log, _ = self.run_step(IN_REQUEST="r-20261209T2200-abc_1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        m = self.marker_of(log)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(5), "r-20261209T2200-abc_1")
+
+    def test_no_request_id_writes_none(self):
+        proc, log, _ = self.run_step(IN_REQUEST="")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIsNone(self.marker_of(log).group(5))
+
+    def test_a_bad_request_id_is_refused_before_anything_is_read(self):
+        for bad in ("a b", "x;id", "$(id)", "a\nb", "a" * 101, "r=1", "a-->"):
+            with self.subTest(bad=bad):
+                proc, log, summary = self.run_step(IN_REQUEST=bad)
+                self.assert_refused(proc, log, summary)
+                self.assertIn("dispatch_request", summary)
+                (self.dir / "summary").unlink()
+
+    def test_focus_reaches_a_continue_run(self):
+        proc, log, _ = self.run_step(IN_MODE="continue", IN_FOCUS="threads-and-conflicts")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        [(_, _, data)] = self.fires(log)
+        self.assertEqual(json.loads(data)["text"],
+                         "issue: 7\nbranch: feature/pel-7-fix-it\nmode: continue\nfocus: threads-and-conflicts")
+
+    def test_focus_is_refused_on_new_work_or_when_malformed(self):
+        for over in ({"IN_FOCUS": "threads"}, {"IN_MODE": "continue", "IN_FOCUS": "Threads"},
+                     {"IN_MODE": "continue", "IN_FOCUS": "a b"}, {"IN_MODE": "continue", "IN_FOCUS": "x\nmode: task"}):
+            with self.subTest(**over):
+                proc, log, summary = self.run_step(**over)
+                self.assert_refused(proc, log, summary)
+                self.assertIn("dispatch_focus", summary)
+                (self.dir / "summary").unlink()
+
 
 class DispatchJobText(unittest.TestCase):
     def test_runs_only_for_workflow_dispatch_and_never_for_a_comment(self):
@@ -267,7 +310,8 @@ class DispatchJobText(unittest.TestCase):
 
     def test_inputs_reach_the_step_through_env_only(self):
         self.assertNotIn("${{", SCRIPT)
-        for name in ("dispatch_issue", "dispatch_mode", "dispatch_branch", "dispatch_model", "dispatcher_login"):
+        for name in ("dispatch_issue", "dispatch_mode", "dispatch_branch", "dispatch_model", "dispatch_request",
+                     "dispatch_focus", "dispatcher_login"):
             self.assertRegex(TEMPLATE, rf"\n      {name}:\n(?:        .*\n)*?        default: ''\n")
         self.assertNotIn("eval", SCRIPT)
 
