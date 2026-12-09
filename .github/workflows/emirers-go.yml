@@ -96,6 +96,16 @@ on:
         required: false
         type: string
         default: ''
+      dispatch_request:
+        description: A dispatcher start - the dispatcher's request id, written back in the run marker as request=<id> so the dispatcher can match its record; empty writes none
+        required: false
+        type: string
+        default: ''
+      dispatch_focus:
+        description: A dispatcher continue run - an optional focus line for the agent (lowercase words and dashes), e.g. threads-and-conflicts
+        required: false
+        type: string
+        default: ''
     secrets:
       fire_token:
         description: The routine's fire token (repo secret EMIRERS_FIRE_TOKEN in the caller)
@@ -373,6 +383,8 @@ jobs:
           IN_MODE: ${{ inputs.dispatch_mode }}
           IN_BRANCH: ${{ inputs.dispatch_branch }}
           IN_MODEL: ${{ inputs.dispatch_model }}
+          IN_REQUEST: ${{ inputs.dispatch_request }}
+          IN_FOCUS: ${{ inputs.dispatch_focus }}
         run: |
           set -Eeuo pipefail
           # Refusals name the field, never echo its value: an input is untrusted until it has passed.
@@ -407,6 +419,15 @@ jobs:
             *) refuse "dispatch_model is not sonnet, opus or fable" ;;
           esac
           [ -n "$fire_routine" ] || refuse "this repo has no $IN_MODEL routine"
+          if [ -n "$IN_REQUEST" ] && ! [[ "$IN_REQUEST" =~ ^[A-Za-z0-9_-]{1,100}$ ]]; then
+            refuse "dispatch_request is not a request id"
+          fi
+          request=$IN_REQUEST
+          if [ -n "$IN_FOCUS" ]; then
+            [[ "$IN_FOCUS" =~ ^[a-z][a-z-]{0,39}$ ]] || refuse "dispatch_focus is not a focus word"
+            [ "$mode" = "continue" ] || refuse "dispatch_focus is only for a continue run"
+          fi
+          focus=$IN_FOCUS
 
           # An open issue, not a PR. Fails closed, like every read below.
           state=$(gh api "repos/$REPO/issues/$ISSUE" | jq -r 'if .pull_request then "a PR" else .state end') \
@@ -455,6 +476,7 @@ jobs:
 
           if [ "$mode" = "continue" ]; then
             text=$(printf 'issue: %s\nbranch: %s\nmode: continue' "$ISSUE" "$branch")
+            [ -z "$focus" ] || text=$(printf '%s\nfocus: %s' "$text" "$focus")
           else
             text=$(printf 'issue: %s\nbranch: %s' "$ISSUE" "$branch")
           fi
@@ -475,5 +497,5 @@ jobs:
           session=$(jq -r '.claude_code_session_id // empty' resp.json 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)
           url=$(jq -r '.claude_code_session_url // empty' resp.json 2>/dev/null || true)
           echo "Fired routine for #$ISSUE ($mode) on $branch: ${url:-no session url}" | tee -a "$GITHUB_STEP_SUMMARY" || true
-          gh api "repos/$REPO/issues/$ISSUE/comments" -f body="<!-- emirers-go-run branch=$branch mode=$mode session=$session routine=$fire_routine -->
+          gh api "repos/$REPO/issues/$ISSUE/comments" -f body="<!-- emirers-go-run branch=$branch mode=$mode session=$session routine=$fire_routine${request:+ request=$request} -->
           🚀 A dispatcher start by \`$ACTOR\`: $IN_MODE work on \`$branch\`: ${url:-session link unavailable}" >/dev/null || true
