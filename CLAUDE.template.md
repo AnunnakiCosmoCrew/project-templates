@@ -87,8 +87,8 @@ Procedural how-tos live in skills that load on demand. Pick the flow that matche
 ## Production does not depend on a local machine
 
 The founder's rule for every Luvita repository (2026-12-12): production is as independent of any
-local environment as it can be. It is the Twelve-Factor App approach (dev/prod parity, settings in
-the environment) plus infrastructure as code.
+local environment as it can be. It is the Twelve-Factor App approach, all twelve factors (listed
+at the end of this section), plus infrastructure as code.
 
 Apply each point where it fits this repository. A static site, a library or an app that runs on
 the user's own device has no live server, but its build and release still come from CI. Where a
@@ -114,6 +114,45 @@ states today's setup: work towards the goal and don't break today's setup.
 - A pull request that adds a step only one machine can do (a deploy or release by hand, a setting
   or secret in a local file, a path on one machine, a scheduled job on the Mac) says why in its
   body. The review treats a missing reason as a finding.
+
+### The twelve factors here
+
+<!-- FILL: write each line for this repository with its real files, platform and services. Keep
+     every factor; where one does not apply (a static site, a library, a docs repo, an app on the
+     user's device), say in one line what holds instead, e.g. "Not a server here: ...". -->
+
+All twelve Twelve-Factor rules, one line each for this repository. Where a line above already
+says it, the list points there.
+
+1. **Codebase:** one codebase per app, in one repository, with many deploys. <!-- FILL: what app
+   this repository is --> Code from another repository is moved or published as a package, never
+   copied by hand.
+2. **Dependencies:** every dependency is declared and pinned (<!-- FILL: the manifest and its
+   lockfile -->); nothing is assumed from the Mac.
+3. **Config:** settings and secrets come from the environment and the platform's secret store
+   (above).
+4. **Backing services:** <!-- FILL: the database, storage, queues and APIs --> are attached
+   through a URL and credentials from settings; swapping one is a settings change, not a code
+   change.
+5. **Build, release, run:** CI builds once, a release is that build plus one environment's
+   settings, and production runs that exact release (above). Nothing is changed by hand where it
+   runs.
+6. **Processes:** <!-- FILL: the server --> keeps nothing that must survive on its own disk or in
+   its memory; what must last goes to a backing service.
+7. **Port binding:** <!-- FILL: the server serves itself on the port its settings give (e.g.
+   `PORT`), and the platform exposes it -->.
+8. **Concurrency:** more load means more instances <!-- FILL: on the platform -->, not a bigger
+   process.
+9. **Disposability:** <!-- FILL: the server --> starts fast and stops cleanly on SIGTERM, so it can
+   be stopped or moved at any time.
+10. **Dev/prod parity:** dev and production run the same build against the same kinds of backing
+    services, and a local run uses the same versions where it can (above).
+11. **Logs:** <!-- FILL: the server --> writes logs to standard output as a stream of events and
+    <!-- FILL: the platform's log service --> collects them; no log files, and nothing secret in a
+    line.
+12. **Admin processes:** one-off tasks (<!-- FILL: migrations, data fixes -->) run from this
+    repository's code and settings through CI or the platform, never by hand from a laptop
+    against production.
 
 ## Git Workflow (Trunk-Based Development)
 
