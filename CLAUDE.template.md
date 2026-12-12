@@ -139,8 +139,8 @@ says it, the list points there.
    runs.
 6. **Processes:** <!-- FILL: the server --> keeps nothing that must survive on its own disk or in
    its memory; what must last goes to a backing service.
-7. **Port binding:** <!-- FILL: the server serves itself on the port its settings give (e.g.
-   `PORT`), and the platform exposes it -->.
+7. **Port binding:** the server serves itself on the port its settings give (e.g. `PORT`), and the
+   platform exposes it. <!-- FILL: the platform and its port setting -->
 8. **Concurrency:** more load means more instances <!-- FILL: on the platform -->, not a bigger
    process.
 9. **Disposability:** <!-- FILL: the server --> starts fast and stops cleanly on SIGTERM, so it can
@@ -152,7 +152,7 @@ says it, the list points there.
     line.
 12. **Admin processes:** one-off tasks (<!-- FILL: migrations, data fixes -->) run from this
     repository's code and settings through CI or the platform, never by hand from a laptop
-    against production.
+    against production, except the written-down emergency path (above).
 
 ## Git Workflow (Trunk-Based Development)
 
