@@ -308,7 +308,6 @@ The first adopters, kept as history. By 2026-10 about twenty org repos carry the
 
 ## Version history
 
-- **2026-12-12** — `CLAUDE.template.md` gains the section "Production does not depend on a local machine": the founder's rule for every Luvita repository (Twelve-Factor dev/prod parity plus infrastructure as code). Existing repos get the same section in their own `CLAUDE.md` by pull request.
 - **2026-11-04** — Added `actions/a11y-check` (ADR 0011 §5.3, [#67](https://github.com/AnunnakiCosmoCrew/project-templates/issues/67)) and an `## Accessibility` section in `CLAUDE.template.md` (§5.1). Repos adopt it by calling the action `@main` after their build.
 - **2026-10-30** — `claude-pr-review.yml` gains the `founder-tier` job (ADR 0007, [#52](https://github.com/AnunnakiCosmoCrew/project-templates/issues/52)): `tier:*` and `needs-founder-review` labels from the diff, on `pull_request_target`; the review job ignores that event. Re-run `install-claude-review-workflow.sh` in each consumer to pick it up.
 - **2026-10-30** — Added `ADR.template.md` and `ISSUE_TEMPLATE/task.md` (luvita-docs ADRs 0005 §1 and 0006; [#50](https://github.com/AnunnakiCosmoCrew/project-templates/issues/50)). `CLAUDE.template.md` points at the ADR template. Repos pick the files up by copying them.
