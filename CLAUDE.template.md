@@ -90,6 +90,11 @@ The founder's rule for every Luvita repository (2026-12-12): production is as in
 local environment as it can be. It is the Twelve-Factor App approach (dev/prod parity, settings in
 the environment) plus infrastructure as code.
 
+Apply each point where it fits this repository. A static site, a library or an app that runs on
+the user's own device has no live server, but its build and release still come from CI. Where a
+point clashes with an older rule in this file, this section states the goal and the older rule
+states today's setup: work towards the goal and don't break today's setup.
+
 - Nothing that runs live needs the founder's Mac, an agent's workspace, or a file that only one
   machine holds.
 - Build, test and deploy from the repository through CI (GitHub Actions). A deploy by hand from a
@@ -102,13 +107,13 @@ the environment) plus infrastructure as code.
 - Cloud resources are created and changed from code kept in the repository (Bicep, Terraform or a
   script that is safe to run twice), not by hand in the portal. A step that still has to be done by
   hand is written down in the repository.
-- Local development stays easy (Docker Compose or a dev container) and is a copy of production for
-  development, never a part of it.
+- Local development stays easy and is a copy of production for development, never a part of it.
 - Where this repository still needs the founder's Mac today (a scheduled job, a token, a deploy by
   hand), that is a known gap, not the model: keep it working, add nothing new that needs it, and
   move it to CI when work touches it.
-- A pull request that adds a step only one machine can do says why in its body. The review treats
-  a missing reason as a finding.
+- A pull request that adds a step only one machine can do (a deploy or release by hand, a setting
+  or secret in a local file, a path on one machine, a scheduled job on the Mac) says why in its
+  body. The review treats a missing reason as a finding.
 
 ## Git Workflow (Trunk-Based Development)
 
