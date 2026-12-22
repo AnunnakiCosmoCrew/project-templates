@@ -1,11 +1,15 @@
 """The EmirErs /go reusable workflow (.github/workflows/emirers-go.yml): the rules its callers
 rely on. Standard library only; the step body is read as text, so a refactor that drops one of
 these guarantees fails here before any consumer picks it up."""
+import datetime
 import json
+import os
 import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
+import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -156,6 +160,62 @@ def marker(routine=None):
 def dispatched(routine):
     """emirer dispatch's marker (the founder's login; emirers#237)."""
     return f"<!-- emirers-run routine={routine} session=cse_1 branch=feature/x-1-a -->\nEmirErs started an agent"
+
+
+# Stand-ins for the held-back test: `gh` answers any read with FAKE_COMMENTS and logs every write,
+# `curl` (the fire) only leaves a trace.
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if "-f" in args:
+    path = next(a for a in args if a.startswith("repos/"))
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps([path, args[args.index("-f") + 1]]) + "\n")
+else:
+    print(os.environ["FAKE_COMMENTS"])
+'''
+FAKE_CURL = '#!/bin/sh\necho \'["FIRED", ""]\' >> "$FAKE_LOG"\nprintf 500\n'
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs jq and bash")
+class HeldBack(unittest.TestCase):
+    """A /go inside the 45-minute gap starts nothing and says so on the issue (emirers#315). The step is
+    run for real, with stand-ins for `gh` and `curl`."""
+
+    def run_step(self, comments):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            for name, body in (("gh", FAKE_GH), ("curl", FAKE_CURL)):
+                (tmp / name).write_text(body)
+                (tmp / name).chmod(0o755)
+            env = {"PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_LOG": str(tmp / "log"),
+                   "FAKE_COMMENTS": json.dumps(comments), "FIRE_TOKEN": "tok", "ROUTINE": "trig_sonnet",
+                   "ROUTINE_OPUS": "", "ROUTINE_FABLE": "", "BRANCH_PREFIX": "feature/x-", "FOUNDER": FOUNDER,
+                   "AGENT": "luvita-agents", "REPO": "o/r", "ISSUE": "7", "COMMENT_ID": "99",
+                   "BODY": "/go again", "LABELS": "", "ASSIGNEES": ""}
+            proc = subprocess.run(["bash", "-c", textwrap.dedent(RUNS[0])], cwd=tmp, env=env,
+                                  capture_output=True, text=True, timeout=30)
+            log = (tmp / "log").read_text().splitlines() if (tmp / "log").exists() else []
+        return proc, [json.loads(line) for line in log]
+
+    def test_it_names_the_newest_go_that_fired_and_when_to_send_it_again(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def go(cid, minutes, rockets):
+            at = now - datetime.timedelta(minutes=minutes)
+            return {"id": cid, "user": {"login": FOUNDER}, "body": "/go", "created_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "html_url": f"https://github.com/o/r/issues/7#issuecomment-{cid}", "reactions": {"rocket": rockets}}
+
+        proc, log = self.run_step([go(1, 40, 1), go(2, 20, 1), go(3, 5, 0)])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual([path for path, _ in log],
+                         ["repos/o/r/issues/comments/99/reactions", "repos/o/r/issues/7/comments"])
+        self.assertEqual(log[0][1], "content=eyes")
+        said = log[1][1]
+        self.assertIn("did not start an agent, and it is not queued", said)
+        self.assertIn("(https://github.com/o/r/issues/7#issuecomment-2)", said)
+        self.assertIn((now + datetime.timedelta(minutes=26)).strftime("after %H:%M UTC"), said)
+        self.assertFalse(said.startswith("body=/go"), "the answer must never read as a /go")
 
 
 GATE = 'if [ "$mode" = "continue" ] && [ -n "$ROUTINE_OPUS$ROUTINE_FABLE" ]; then'

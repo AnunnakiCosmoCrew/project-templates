@@ -24,7 +24,8 @@
 # readable here (`emirer` is the path that honours it).
 # 🚀 fired (plus one comment with the session link and a marker `emirer watch` adopts the run
 # by), 😕 refused or failed (an open native blocker, the secret, the API; see the run), 👀 a /go
-# that fired in the last 45 minutes may still be running. A /go on a closed issue or a PR gets 😕
+# that fired in the last 45 minutes may still be running (plus one comment saying that nothing
+# started and when to send it again). A /go on a closed issue or a PR gets 😕
 # and one line saying why. The stub's own `if` skips any other comment before this file is even
 # fetched: no runner minutes. The comment text never reaches a shell command or the routine
 # payload: the agent reads the thread itself.
@@ -185,10 +186,14 @@ jobs:
                 [add // [] | .[]
                  | select(.user.login == $founder and .id < $me and .created_at >= $since)
                  | select((.reactions.rocket // 0) > 0)
-                 | select(.body | split("\n")[0] | test("^/go([ \\t\\r]|$)")) | .id] | first // empty')
+                 | select(.body | split("\n")[0] | test("^/go([ \\t\\r]|$)")) | "\(.created_at) \(.html_url)"] | last // empty')
           if [ -n "$earlier" ]; then
-            echo "an earlier /go (comment $earlier) fired an agent less than 45 minutes ago; not firing again"
+            # Said in words too: a lone 👀 was missed and the order was lost (emirers#315). One minute is
+            # added because the time is shown without its seconds.
+            again=$(date -u -d "${earlier%% *} + 46 minutes" +%H:%M)
+            echo "an earlier /go (${earlier#* }) fired an agent less than 45 minutes ago; not firing again"
             react eyes
+            say "👀 This \`/go\` did not start an agent, and it is not queued: [an earlier \`/go\`](${earlier#* }) started one less than 45 minutes ago, and it may still be running. If this is still needed, comment \`/go\` again after $again UTC."
             exit 0
           fi
 
