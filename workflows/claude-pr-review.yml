@@ -754,11 +754,33 @@ jobs:
                no restating the diff.
             5. Do not conclude a file is clean without knowing what you checked
                in it.
+            6. Then make a separate pass over the design of what this pull
+               request adds or changes. Where the repository's CLAUDE.md has
+               its own design rules, those win. Look for:
+               - more than one job: a class, function or file that this change
+                 leaves doing two things (you cannot say what it is for in one
+                 sentence without "and"), or new code put beside related code
+                 instead of where it belongs;
+               - repeated code: a rule, limit, format or block of logic written
+                 again although the repository already has it. Search for it
+                 first and name both places. Code that looks alike but changes
+                 for different reasons is not repetition;
+               - names: a name that says something other than what the code
+                 does, or a second word for a thing the repository already
+                 names. Taste is not a finding;
+               - growth: a function already over the repository's length or
+                 complexity limit that this change makes longer or more
+                 branched, also when the check only warns. "Same as on main" in
+                 the PR is no answer when this change made it worse.
+               Report at most three design findings, the ones that will cost the
+               most later, each with the smallest fix. Leave out what was
+               already there and this change did not make worse.
 
             Posting:
             - Put each finding as an inline comment on the exact line. Start
               it with the confidence (**High** or **Medium**), then say what
-              is wrong, why it matters, and the concrete fix.
+              is wrong, why it matters, and the concrete fix. A finding from
+              step 6 starts with **Design** instead.
             - When the fix is a small, self-contained edit to the commented
               lines, include it as a GitHub suggestion block so it can be
               committed with one click:
@@ -770,7 +792,8 @@ jobs:
               listed under Reviewers:
                 gh pr review <PR NUMBER> --comment --body "<summary>"
               The summary is two to four sentences: the files you checked, how
-              many findings you left, and anything you could not verify.
+              many findings you left and how many of them are design findings,
+              and anything you could not verify.
               Always use --comment. Never --approve or --request-changes: this
               review is advisory and must not satisfy or block a merge.
 
