@@ -1,0 +1,92 @@
+# The `pm review` lock: a reusable workflow that a repository calls from a small stub (umay-platform
+# PR 400 was merged on 30 Dec 2026 before anyone had reviewed it, and it carried a migration).
+#
+# It writes one commit status, `pm review`, on the pull request's head. Made a required check in the
+# repository's ruleset, it blocks the merge (auto-merge and a merge queue wait for it too) until:
+#   1. the newest verdict on exactly this head is "merge": a pull request review (state COMMENT) by the
+#      `reviewer` login, submitted on the head commit, whose body has `<!-- pm-review: merge -->`.
+#      `<!-- pm-review: changes -->` turns it red. A new commit has no verdict, so it waits again.
+#   2. for a pull request that touches a migration (a file under a `migration/` or `migrations/` folder):
+#      the founder's own yes is recorded too, a review by the same login with `<!-- founder-yes: merge -->`
+#      and a link to his message. It holds for later commits while the migration files stay the same.
+# A merge queue's commit passes: the pull request met the rule before it could be queued, and a push
+# takes it out of the queue.
+#
+# Limits: the agents act through the founder's login, so this stops mistakes and forgetting, not a false
+# record. It reads GitHub only and never checks out or runs the pull request's code, so the stub may call
+# it on `pull_request_target`, where the default branch's copy runs. Any error leaves the status as it
+# was (missing = blocked) and the run red: re-run it.
+name: pm review
+
+on:
+  workflow_call:
+    inputs:
+      reviewer:
+        description: The GitHub login whose verdicts and yes count
+        required: false
+        type: string
+        default: mertyertugrul
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  pm-review:
+    # One at a time per pull request, the newest event wins: an older run never writes over a newer one.
+    concurrency:
+      group: pm-review-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
+      cancel-in-progress: true
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Say whether this head may be merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
+          REVIEWER: ${{ inputs.reviewer }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          put() { # sha state description
+            gh api -X POST "repos/$REPO/statuses/$1" -f context='pm review' -f state="$2" \
+              -f description="$3" -f target_url="$RUN_URL" >/dev/null
+            echo "pm review on $1: $2, $3" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          }
+          if [ -n "$QUEUE_SHA" ]; then put "$QUEUE_SHA" success "reviewed before it was queued"; exit 0; fi
+
+          # Read live, not from the event: the head may have moved since.
+          read -r head base < <(gh api "repos/$REPO/pulls/$PR" --jq '"\(.head.sha) \(.base.sha)"')
+          reviews=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" --jq ".[]
+            | select(.user.login == \"$REVIEWER\")
+            | {at: .submitted_at, sha: .commit_id, body: (.body // \"\")}")
+
+          # Newest marker on this head; within one body the last marker wins (as EmirErs reads it).
+          verdict=$(jq -rs --arg head "$head" '
+            [.[] | select(.sha == $head) | .at as $at | .body
+             | [scan("<!--\\s*pm-review:\\s*(merge|changes)\\s*-->")[0]] | select(length > 0)
+             | {at: $at, v: last}] | sort_by(.at) | last | .v // "none"' <<<"$reviews")
+          case "$verdict" in
+            none) put "$head" pending "waits for the PM review of this exact commit"; exit 0 ;;
+            changes) put "$head" failure "the PM review asked for changes"; exit 0 ;;
+          esac
+
+          # The migration files of a list of changed files, one "status path blob" line each.
+          migrations='.[] | select([.filename, .previous_filename // ""] | any(test("(^|/)migrations?/")))
+            | "\(.status) \(.filename) \(.sha)"'
+          now=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq "$migrations" | sort)
+          if [ -z "$now" ]; then put "$head" success "reviewed"; exit 0; fi
+
+          # The yes was for the migration as it was then: the same files now, or it is asked again.
+          for sha in $(jq -rs '[.[] | select(.body | test("<!--\\s*founder-yes:\\s*merge\\s*-->")) | .sha]
+                               | unique | .[]' <<<"$reviews"); do
+            if [ "$sha" != "$head" ]; then
+              then=$(gh api "repos/$REPO/compare/$base...$sha" --jq ".files | $migrations" | sort) || continue
+              [ "$then" = "$now" ] || continue
+            fi
+            put "$head" success "reviewed, and the founder said yes to the migration"; exit 0
+          done
+          put "$head" pending "reviewed; carries a migration, waits for the founder's own yes"
