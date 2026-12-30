@@ -13,9 +13,10 @@
 # takes it out of the queue.
 #
 # Limits: the agents act through the founder's login, so this stops mistakes and forgetting, not a false
-# record. It reads GitHub only and never checks out or runs the pull request's code, so the stub may call
-# it on `pull_request_target`, where the default branch's copy runs. Any error leaves the status as it
-# was (missing = blocked) and the run red: re-run it.
+# record. It reads GitHub only and never checks out the pull request's code. Any error leaves the status as
+# it was (missing = blocked) and the run red: re-run it. The stub calls it on `pull_request_review` (and
+# `merge_group` where there is a queue), pinned to a commit: a change here reaches a repository only through
+# a pull request there.
 name: pm review
 
 on:
