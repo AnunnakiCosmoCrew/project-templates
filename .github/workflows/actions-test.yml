@@ -33,7 +33,7 @@ jobs:
       # (they call it @main), so its guarantees are checked here first; the Claude review
       # workflow's trigger and concurrency rules too, before its copies are rolled out (PT-43).
       # The founder-tier classifier (ADR 0007) is run straight from the review workflow file.
-      - name: Unit tests (emirers-go, claude-review and founder-tier)
+      - name: Unit tests (emirers-go, pm-review, claude-review and founder-tier)
         run: python3 -m unittest discover -s tests -v
 
       # The action itself, end to end, against its own fixtures: the fixture tree is
